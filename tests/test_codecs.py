@@ -23,7 +23,7 @@ class CoolLedFramingTests(unittest.TestCase):
 
     def test_encode_does_not_escape_a_zero_byte(self):
         # Live-captured device_info request
-        # (/data/home/ha-iledclock/tests/live_replies_2026-09-25.json, device_info.sent_frame):
+        # (/data/home/PixelClock/ha-iledclock/tests/live_replies_2026-09-25.json, device_info.sent_frame):
         # payload 0x1f (length 1) frames as 01 00 02 05 1f 03 - the length's high byte 0x00
         # rides the wire literally; only the low byte 0x01 is escaped.
         self.assertEqual(self.codec.encode(bytes([0x1F])).hex(), "010002051f03")

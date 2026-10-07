@@ -8,7 +8,7 @@ escaped: every CoolLED variant of the vendor app's frame builder (e.g.
 live capture confirms it - the device-info request payload ``1f`` (length 1) frames as
 ``01 00 02 05 1f 03``: the length's high byte ``0x00`` rides the wire literally, only the low
 byte ``0x01`` is escaped
-(``/data/home/ha-iledclock/tests/live_replies_2026-09-25.json``, ``device_info.sent_frame``).
+(``/data/home/PixelClock/ha-iledclock/tests/live_replies_2026-09-25.json``, ``device_info.sent_frame``).
 BlueShark's own encoder used to escape ``0x00`` too; devices tolerated it, but it was never
 the real wire format, and is fixed here. ``decode`` stays tolerant of both encodings - an
 over-escaped ``02 04`` still decodes back to ``00`` - since replies from older firmware, or

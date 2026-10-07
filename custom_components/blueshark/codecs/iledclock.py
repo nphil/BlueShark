@@ -25,7 +25,7 @@ mode, ``15`` pomodoro, ``16`` alarms, ``19`` temp/humidity, ``1A`` reminders, ``
 settings, ``1F`` device info (read-only), ``FD`` firmware version (read-only), ``FE`` OTA
 start, ``FF`` OTA data. Replies echo the opcode (and sub-op where present), e.g. a bare ``1f``
 request replies ``1f 01 a3 00 ...`` (live capture,
-``/data/home/ha-iledclock/tests/live_replies_2026-09-25.json``).
+``/data/home/PixelClock/ha-iledclock/tests/live_replies_2026-09-25.json``).
 """
 
 from __future__ import annotations
