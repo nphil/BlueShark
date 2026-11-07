@@ -12,6 +12,7 @@ adapters in entity_specs.py against the real, landed BlueSharkDevice rather
 than a hand-guessed fake.
 """
 
+import importlib.util
 import unittest
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -289,6 +290,9 @@ def _make_device(response: bytes | None, command_map: dict) -> BlueSharkDevice:
     return BlueSharkDevice(hass=SimpleNamespace(), entry=entry, transport=transport, codec=codec)
 
 
+HAVE_HA = importlib.util.find_spec("homeassistant") is not None
+
+
 class RealBlueSharkDeviceAdapterTests(unittest.IsolatedAsyncioTestCase):
     """Exercises entity_specs' runtime adapters against the real, landed BlueSharkDevice.
 
@@ -366,11 +370,25 @@ class RealBlueSharkDeviceAdapterTests(unittest.IsolatedAsyncioTestCase):
         device.transport.connected = True
         self.assertEqual(link_state(device), ("connected", None))
 
-    async def test_device_info_and_command_map_are_readable_through_getattr(self):
+    async def test_command_map_is_readable_through_getattr(self):
         device = _make_device(response=b"\x00", command_map=self.command_map)
 
-        self.assertEqual(device.device_info["name"], "Test Device")
         self.assertEqual(set(device.command_map), {"power", "brightness", "relay"})
+
+    @unittest.skipUnless(HAVE_HA, "needs homeassistant")
+    async def test_device_info_is_a_real_device_info_with_the_device_identity(self):
+        from homeassistant.helpers.device_registry import DeviceInfo
+
+        device = _make_device(response=b"\x00", command_map=self.command_map)
+        info = device.device_info
+
+        # A TypedDict (a plain dict) on 2026.10, a dataclass from 2026.11: either way the
+        # fields are readable by key, and on 2026.11 it must not be a plain dict.
+        self.assertEqual(info["name"], "Test Device")
+        self.assertEqual(info["identifiers"], {("blueshark", "01:00:00:67:0D:8A")})
+        self.assertEqual(info["connections"], {("bluetooth", "01:00:00:67:0D:8A")})
+        if not isinstance(info, dict):
+            self.assertIsInstance(info, DeviceInfo)
 
 
 if __name__ == "__main__":

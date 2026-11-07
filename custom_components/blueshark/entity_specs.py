@@ -239,6 +239,14 @@ class RuntimeListenerMixin:
         if callable(add_listener):
             self.async_on_remove(add_listener(self._handle_runtime_update))
 
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Opt in to in-place entity_id changes (Home Assistant 2026.11+).
+
+        Nothing here is keyed on the entity id: the runtime listener calls back into this
+        entity object. Older releases never call the hook.
+        """
+        super().async_entity_id_changed(old_entity_id)
+
     def _handle_runtime_update(self) -> None:
         self.async_write_ha_state()
 

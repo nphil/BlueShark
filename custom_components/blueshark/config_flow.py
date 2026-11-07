@@ -324,7 +324,7 @@ class BlueSharkConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_profile"
                 validation_error = str(err)
             else:
-                return self.async_update_reload_and_abort(
+                return self.async_update_and_abort(
                     entry,
                     data=self._entry_data(
                         profile,

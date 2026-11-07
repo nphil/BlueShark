@@ -298,16 +298,24 @@ class BlueSharkDevice:
     def device_info(self) -> DeviceInfo:
         """Static device info, present even while disconnected."""
 
-        # `dr.CONNECTION_BLUETOOTH` is the literal "bluetooth"; using the string keeps this
-        # property - and therefore the pure entity tests that read it - importable without HA.
-        info: dict[str, Any] = {
-            "identifiers": {(DOMAIN, self.address)},
-            "name": self.name,
-            "connections": {(CONNECTION_BLUETOOTH, self.address)},
-        }
+        # Imported here, not at module scope, so this module stays importable without Home
+        # Assistant (the pure entity tests). `dr.CONNECTION_BLUETOOTH` is the literal "bluetooth".
+        # DeviceInfo is a TypedDict on 2026.10 and a dataclass from 2026.11; keyword construction
+        # is the one form that works on both.
+        from homeassistant.helpers.device_registry import DeviceInfo
+
         if self.family_id:
-            info["model"] = self.family_id
-        return info  # type: ignore[return-value]
+            return DeviceInfo(
+                identifiers={(DOMAIN, self.address)},
+                name=self.name,
+                connections={(CONNECTION_BLUETOOTH, self.address)},
+                model=self.family_id,
+            )
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.address)},
+            name=self.name,
+            connections={(CONNECTION_BLUETOOTH, self.address)},
+        )
 
     @property
     def command_map(self) -> dict[str, dict[str, Any]]:

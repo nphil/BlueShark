@@ -18,6 +18,7 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.device_registry import DeviceInfo
 
 from . import shutdown
 from .const import DOMAIN, WRITE_TIMEOUT
@@ -95,10 +96,10 @@ class BleCommandButton(ButtonEntity):
         }
         self._attr_name = str(command["name"])
         self._attr_unique_id = f"{address.lower()}_{command['id']}"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, address.lower())},
-            "name": device_name,
-        }
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, address.lower())},
+            name=device_name,
+        )
 
     @property
     def available(self) -> bool:
