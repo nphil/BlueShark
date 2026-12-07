@@ -266,6 +266,8 @@ def shape_enumerate(
             )
             best = hinted or best
         suggested = {"service": best.service, "characteristic": best.write, "codec_id": codec_id}
+        if best.notify != best.write:
+            suggested["notify_characteristic"] = best.notify
     return {
         "services": [
             {
@@ -305,6 +307,25 @@ def send_result(sent: bytes, response: bytes | None, elapsed_ms: int, codec: Swe
         "response_hex": response.hex() if response is not None else None,
         "verdict": v,
         "status": status,
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+def read_result(characteristic: str, value: bytes, elapsed_ms: int) -> dict[str, Any]:
+    """`blueshark/read` response shape (also used by `blueshark.read_characteristic`)."""
+
+    utf8: str | None = None
+    try:
+        candidate = value.rstrip(b"\x00").decode("utf-8")
+    except UnicodeDecodeError:
+        candidate = None
+    if candidate is not None and all(ch.isprintable() or ch in "\r\n\t" for ch in candidate):
+        utf8 = candidate
+    return {
+        "characteristic": characteristic,
+        "value_hex": value.hex(),
+        "utf8": utf8,
+        "length": len(value),
         "elapsed_ms": elapsed_ms,
     }
 
@@ -435,6 +456,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
         CONF_CODEC_ID,
         CONF_CODEC_PARAMS,
         CONF_COMMAND_MAP,
+        CONF_NOTIFY_CHARACTERISTIC,
         CONF_OPCODE_LOG,
         DEFAULT_AWAIT_RESPONSE_MS,
         DEFAULT_SWEEP_END,
@@ -576,6 +598,8 @@ def async_register_commands(hass: HomeAssistant) -> None:
             vol.Optional("await_response_ms", default=DEFAULT_AWAIT_RESPONSE_MS): vol.All(
                 vol.Coerce(int), vol.Range(min=0)
             ),
+            vol.Optional("notify_characteristic"): vol.Any(None, cv.string),
+            vol.Optional("write_with_response"): vol.Any(None, cv.boolean),
         }
     )
     @websocket_api.require_admin
@@ -594,11 +618,51 @@ def async_register_commands(hass: HomeAssistant) -> None:
         wire = encode_for_wire(codec, payload, msg["framed"])
         transport = coordinator.async_get_transport(hass, msg["address"], msg["address"])
         try:
-            raw = await transport.request(msg["characteristic"], wire, msg["await_response_ms"])
+            raw = await transport.request(
+                msg["characteristic"],
+                wire,
+                msg["await_response_ms"],
+                notify_characteristic=msg.get("notify_characteristic"),
+                write_with_response=msg.get("write_with_response"),
+            )
         except Exception as err:  # noqa: BLE001 - transport's exact types are HA-only
             connection.send_error(msg["id"], error_code_for_exception(err), str(err))
             return
         connection.send_result(msg["id"], send_result(raw.sent, raw.response, raw.elapsed_ms, codec))
+
+    # ---- blueshark/read ----
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): f"{WS_PREFIX}/read",
+            vol.Required("address"): cv.string,
+            vol.Required("characteristic"): cv.string,
+        }
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_read(hass, connection, msg):
+        transport = coordinator.async_get_transport(hass, msg["address"], msg["address"])
+        try:
+            raw = await transport.read(msg["characteristic"])
+        except Exception as err:  # noqa: BLE001 - transport's exact types are HA-only
+            connection.send_error(msg["id"], error_code_for_exception(err), str(err))
+            return
+        connection.send_result(msg["id"], read_result(msg["characteristic"], raw.value, raw.elapsed_ms))
+
+    # ---- blueshark/disconnect ----
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): f"{WS_PREFIX}/disconnect",
+            vol.Required("address"): cv.string,
+        }
+    )
+    @websocket_api.require_admin
+    @websocket_api.async_response
+    async def ws_disconnect(hass, connection, msg):
+        await coordinator.async_release_transport(hass, msg["address"])
+        connection.send_result(msg["id"], {"disconnected": True})
 
     # ---- blueshark/sweep/start, blueshark/sweep/stop ----
 
@@ -618,6 +682,8 @@ def async_register_commands(hass: HomeAssistant) -> None:
             vol.Optional("await_response_ms", default=DEFAULT_AWAIT_RESPONSE_MS): vol.All(
                 vol.Coerce(int), vol.Range(min=0)
             ),
+            vol.Optional("notify_characteristic"): vol.Any(None, cv.string),
+            vol.Optional("write_with_response"): vol.Any(None, cv.boolean),
         }
     )
     @websocket_api.require_admin
@@ -663,7 +729,11 @@ def async_register_commands(hass: HomeAssistant) -> None:
                     await asyncio.sleep(msg["step_delay_ms"] / 1000)
                 try:
                     raw = await transport.request(
-                        msg["characteristic"], codec.encode(step.payload), msg["await_response_ms"]
+                        msg["characteristic"],
+                        codec.encode(step.payload),
+                        msg["await_response_ms"],
+                        notify_characteristic=msg.get("notify_characteristic"),
+                        write_with_response=msg.get("write_with_response"),
                     )
                 except Exception as err:  # noqa: BLE001
                     connection.send_message(
@@ -776,6 +846,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
             vol.Required("name"): cv.string,
             vol.Required("codec_id"): cv.string,
             vol.Required("characteristic"): cv.string,
+            vol.Optional("notify_characteristic"): vol.Any(None, cv.string),
             vol.Optional("command_map", default=dict): dict,
         }
     )
@@ -791,16 +862,19 @@ def async_register_commands(hass: HomeAssistant) -> None:
         adopted_flow_id = flow_id_to_adopt(msg["address"], in_progress)
         if adopted_flow_id is not None:
             hass.config_entries.flow.async_abort(adopted_flow_id)
+        flow_data: dict[str, Any] = {
+            CONF_ADDRESS: msg["address"],
+            CONF_NAME: msg["name"],
+            CONF_CODEC_ID: msg["codec_id"],
+            CONF_CHARACTERISTIC: msg["characteristic"],
+            CONF_COMMAND_MAP: normalized_map,
+        }
+        if msg.get("notify_characteristic"):
+            flow_data[CONF_NOTIFY_CHARACTERISTIC] = msg["notify_characteristic"]
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_PANEL},
-            data={
-                CONF_ADDRESS: msg["address"],
-                CONF_NAME: msg["name"],
-                CONF_CODEC_ID: msg["codec_id"],
-                CONF_CHARACTERISTIC: msg["characteristic"],
-                CONF_COMMAND_MAP: normalized_map,
-            },
+            data=flow_data,
         )
         if result["type"] != FlowResultType.CREATE_ENTRY:
             connection.send_error(
@@ -817,6 +891,8 @@ def async_register_commands(hass: HomeAssistant) -> None:
         ws_identify,
         ws_enumerate,
         ws_send,
+        ws_read,
+        ws_disconnect,
         ws_sweep_start,
         ws_sweep_stop,
         ws_listen,

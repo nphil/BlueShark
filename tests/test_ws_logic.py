@@ -31,6 +31,7 @@ from custom_components.blueshark.websocket_api import (
     error_code_for_exception,
     flow_id_to_adopt,
     opcode_log_tail,
+    read_result,
     safety_notes,
     send_result,
     shape_enumerate,
@@ -312,6 +313,50 @@ class ShapeEnumerateTests(unittest.TestCase):
         self.assertEqual(matched["suggested"]["codec_id"], "coolled")
         unmatched = shape_enumerate(services, preferred_hints=["fff1"])
         self.assertIsNone(unmatched["suggested"]["codec_id"])
+
+    def test_split_write_and_notify_channel_includes_notify_characteristic(self):
+        services = [
+            EnumeratedService(
+                uuid="00001000-bed0-0080-aa55-4265644a6574",
+                characteristics=[
+                    EnumeratedCharacteristic(
+                        uuid="00002000-bed0-0080-aa55-4265644a6574", handle=42, properties=["read", "notify"]
+                    ),
+                    EnumeratedCharacteristic(
+                        uuid="00002004-bed0-0080-aa55-4265644a6574", handle=51, properties=["write"]
+                    ),
+                ],
+            )
+        ]
+        result = shape_enumerate(services)
+        self.assertEqual(
+            result["suggested"],
+            {
+                "service": "00001000-bed0-0080-aa55-4265644a6574",
+                "characteristic": "00002004-bed0-0080-aa55-4265644a6574",
+                "codec_id": None,
+                "notify_characteristic": "00002000-bed0-0080-aa55-4265644a6574",
+            },
+        )
+
+
+class ReadResultTests(unittest.TestCase):
+    def test_printable_utf8_and_nul_padding(self):
+        res = read_result("00002002-bed0-0080-aa55-4265644a6574", b"IoT\x00\x00", 12)
+        self.assertEqual(
+            res,
+            {
+                "characteristic": "00002002-bed0-0080-aa55-4265644a6574",
+                "value_hex": "496f540000",
+                "utf8": "IoT",
+                "length": 5,
+                "elapsed_ms": 12,
+            },
+        )
+
+    def test_binary_or_control_bytes_return_none_utf8(self):
+        self.assertIsNone(read_result("2005", b"\xff\xfe\x01", 8)["utf8"])
+        self.assertIsNone(read_result("2005", b"\x01\x02", 8)["utf8"])
 
 
 class SendResultAndWireEncodingTests(unittest.TestCase):

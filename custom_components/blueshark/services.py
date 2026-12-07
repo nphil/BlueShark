@@ -36,11 +36,12 @@ from .const import (
     SERVICE_LISTEN,
     SERVICE_PROBE_OPCODE,
     SERVICE_PROBE_SWEEP,
+    SERVICE_READ_CHARACTERISTIC,
     SERVICE_SEND_RAW,
 )
 from .coordinator import BlueSharkDevice
 from .sweep import interpret_sweep, plan_sweep
-from .websocket_api import encode_for_wire, send_result
+from .websocket_api import encode_for_wire, read_result, send_result
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +55,8 @@ _SEND_RAW_SCHEMA = vol.Schema(
     {
         vol.Required("payload_hex"): cv.string,
         vol.Optional("characteristic"): cv.string,
+        vol.Optional("notify_characteristic"): cv.string,
+        vol.Optional("write_with_response"): cv.boolean,
         vol.Optional("codec_id"): _CODEC_SELECT,
         vol.Optional("framed", default=False): cv.boolean,
         vol.Optional("await_response_ms", default=DEFAULT_AWAIT_RESPONSE_MS): vol.All(
@@ -68,6 +71,8 @@ _PROBE_OPCODE_SCHEMA = vol.Schema(
         vol.Required("opcode"): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
         vol.Optional("argument_hex", default=""): cv.string,
         vol.Optional("characteristic"): cv.string,
+        vol.Optional("notify_characteristic"): cv.string,
+        vol.Optional("write_with_response"): cv.boolean,
         vol.Optional("codec_id"): _CODEC_SELECT,
         vol.Optional("await_response_ms", default=DEFAULT_AWAIT_RESPONSE_MS): vol.All(
             vol.Coerce(int), vol.Range(min=0)
@@ -83,6 +88,8 @@ _PROBE_SWEEP_SCHEMA = vol.Schema(
         vol.Optional("argument_hex", default=""): cv.string,
         vol.Optional("include_destructive", default=False): cv.boolean,
         vol.Optional("characteristic"): cv.string,
+        vol.Optional("notify_characteristic"): cv.string,
+        vol.Optional("write_with_response"): cv.boolean,
         vol.Optional("codec_id"): _CODEC_SELECT,
         vol.Optional("step_delay_ms", default=DEFAULT_SWEEP_STEP_DELAY_MS): vol.All(
             vol.Coerce(int), vol.Range(min=0)
@@ -98,6 +105,13 @@ _LISTEN_SCHEMA = vol.Schema(
     {
         vol.Optional("characteristic"): cv.string,
         vol.Required("seconds"): vol.All(vol.Coerce(float), vol.Range(min=0.5, max=300)),
+    },
+    extra=vol.ALLOW_EXTRA,
+)
+
+_READ_CHARACTERISTIC_SCHEMA = vol.Schema(
+    {
+        vol.Required("characteristic"): cv.string,
     },
     extra=vol.ALLOW_EXTRA,
 )
@@ -168,8 +182,19 @@ async def _async_send_raw(hass: HomeAssistant, call: ServiceCall) -> ServiceResp
     for device_id, device in _target_devices(hass, call):
         codec = _codec_for(device, call.data.get("codec_id"))
         characteristic = _characteristic_for(device, call.data.get("characteristic"))
+        notify_char = (
+            _characteristic_for(device, call.data.get("notify_characteristic"), notify=True)
+            if call.data["await_response_ms"] > 0
+            else call.data.get("notify_characteristic")
+        )
         wire = encode_for_wire(codec, payload, call.data["framed"])
-        raw = await device.transport.request(characteristic, wire, call.data["await_response_ms"])
+        raw = await device.transport.request(
+            characteristic,
+            wire,
+            call.data["await_response_ms"],
+            notify_characteristic=notify_char if notify_char != characteristic else None,
+            write_with_response=call.data.get("write_with_response"),
+        )
         results[device_id] = send_result(raw.sent, raw.response, raw.elapsed_ms, codec)
     return results
 
@@ -184,7 +209,18 @@ async def _async_probe_opcode(hass: HomeAssistant, call: ServiceCall) -> Service
     for device_id, device in _target_devices(hass, call):
         codec = _codec_for(device, call.data.get("codec_id"))
         characteristic = _characteristic_for(device, call.data.get("characteristic"))
-        raw = await device.transport.request(characteristic, codec.encode(payload), call.data["await_response_ms"])
+        notify_char = (
+            _characteristic_for(device, call.data.get("notify_characteristic"), notify=True)
+            if call.data["await_response_ms"] > 0
+            else call.data.get("notify_characteristic")
+        )
+        raw = await device.transport.request(
+            characteristic,
+            codec.encode(payload),
+            call.data["await_response_ms"],
+            notify_characteristic=notify_char if notify_char != characteristic else None,
+            write_with_response=call.data.get("write_with_response"),
+        )
         results[device_id] = send_result(raw.sent, raw.response, raw.elapsed_ms, codec)
     return results
 
@@ -198,6 +234,11 @@ async def _async_probe_sweep(hass: HomeAssistant, call: ServiceCall) -> ServiceR
     for device_id, device in _target_devices(hass, call):
         codec = _codec_for(device, call.data.get("codec_id"))
         characteristic = _characteristic_for(device, call.data.get("characteristic"))
+        notify_char = (
+            _characteristic_for(device, call.data.get("notify_characteristic"), notify=True)
+            if call.data["await_response_ms"] > 0
+            else call.data.get("notify_characteristic")
+        )
         try:
             steps = plan_sweep(
                 call.data["start"], call.data["end"], argument, call.data["include_destructive"], codec, CANARY_INTERVAL
@@ -209,7 +250,11 @@ async def _async_probe_sweep(hass: HomeAssistant, call: ServiceCall) -> ServiceR
             if index:
                 await asyncio.sleep(call.data["step_delay_ms"] / 1000)
             raw = await device.transport.request(
-                characteristic, codec.encode(step.payload), call.data["await_response_ms"]
+                characteristic,
+                codec.encode(step.payload),
+                call.data["await_response_ms"],
+                notify_characteristic=notify_char if notify_char != characteristic else None,
+                write_with_response=call.data.get("write_with_response"),
             )
             step_results.append((step, raw.response))
         results[device_id] = interpret_sweep(codec, step_results)
@@ -230,8 +275,17 @@ async def _async_listen(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
     return results
 
 
+async def _async_read_characteristic(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    results: dict[str, Any] = {}
+    characteristic = call.data["characteristic"]
+    for device_id, device in _target_devices(hass, call):
+        raw = await device.transport.read(characteristic)
+        results[device_id] = read_result(characteristic, raw.value, raw.elapsed_ms)
+    return results
+
+
 def async_register_services(hass: HomeAssistant) -> None:
-    """Register the four BlueShark services. Idempotent-safe to call once."""
+    """Register the five BlueShark services. Idempotent-safe to call once."""
 
     hass.services.async_register(
         DOMAIN,
@@ -259,5 +313,12 @@ def async_register_services(hass: HomeAssistant) -> None:
         SERVICE_LISTEN,
         partial(_async_listen, hass),
         schema=_LISTEN_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_READ_CHARACTERISTIC,
+        partial(_async_read_characteristic, hass),
+        schema=_READ_CHARACTERISTIC_SCHEMA,
         supports_response=SupportsResponse.OPTIONAL,
     )

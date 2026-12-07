@@ -39,6 +39,7 @@ from .const import (
     CONF_COMMAND_MAP,
     CONF_FAMILY_ID,
     CONF_IDLE_DISCONNECT_S,
+    CONF_NOTIFY_CHARACTERISTIC,
     CONF_OPCODE_LOG,
     CONF_PROFILE,
     DEFAULT_ALLOW_WRITES,
@@ -88,6 +89,7 @@ class BlueSharkConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         name: str,
         codec_id: str,
         characteristic: str,
+        notify_characteristic: str | None = None,
         family_id: str | None = None,
         command_map: dict[str, object] | None = None,
     ) -> FlowResult:
@@ -96,6 +98,8 @@ class BlueSharkConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_CODEC_ID: codec_id,
             CONF_CHARACTERISTIC: characteristic,
         }
+        if notify_characteristic:
+            data[CONF_NOTIFY_CHARACTERISTIC] = notify_characteristic
         if family_id:
             data[CONF_FAMILY_ID] = family_id
         return self.async_create_entry(
@@ -245,6 +249,11 @@ class BlueSharkConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             name=str(user_input.get(CONF_NAME) or address),
             codec_id=str(user_input[CONF_CODEC_ID]),
             characteristic=str(user_input[CONF_CHARACTERISTIC]),
+            notify_characteristic=(
+                str(user_input[CONF_NOTIFY_CHARACTERISTIC])
+                if user_input.get(CONF_NOTIFY_CHARACTERISTIC)
+                else None
+            ),
             command_map=user_input.get(CONF_COMMAND_MAP) or {},
         )
 

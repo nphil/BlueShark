@@ -90,12 +90,13 @@ export class BlueSharkApi {
   }
 
   /**
-   * blueshark/send {address, characteristic, payload_hex, codec_id, framed, await_response_ms} ->
+   * blueshark/send {address, characteristic, payload_hex, codec_id, framed, await_response_ms,
+   *  notify_characteristic?, write_with_response?} ->
    * {sent_hex, response_hex|null, verdict, status|null, elapsed_ms}
    * `framed: true` sends payloadHex verbatim, bypassing codec_id's encode() step.
    */
-  send({ address, characteristic, payloadHex, codecId, framed = false, awaitResponseMs }) {
-    return this._call({
+  send({ address, characteristic, payloadHex, codecId, framed = false, awaitResponseMs, notifyCharacteristic, writeWithResponse }) {
+    const msg = {
       type: 'blueshark/send',
       address,
       characteristic,
@@ -103,33 +104,58 @@ export class BlueSharkApi {
       codec_id: codecId,
       framed,
       await_response_ms: awaitResponseMs,
-    });
+    };
+    if (notifyCharacteristic !== undefined) {
+      msg.notify_characteristic = notifyCharacteristic;
+    }
+    if (writeWithResponse !== undefined) {
+      msg.write_with_response = writeWithResponse;
+    }
+    return this._call(msg);
+  }
+
+  /**
+   * blueshark/read {address, characteristic} -> {characteristic, value_hex, utf8|null, length, elapsed_ms}
+   */
+  read({ address, characteristic }) {
+    return this._call({ type: 'blueshark/read', address, characteristic });
+  }
+
+  /**
+   * blueshark/disconnect {address} -> {disconnected: true}
+   */
+  disconnect(address) {
+    return this._call({ type: 'blueshark/disconnect', address });
   }
 
   /**
    * blueshark/sweep/start {address, characteristic, codec_id, start, end, argument_hex,
-   *  include_destructive, step_delay_ms, await_response_ms} -> one subscription that delivers,
-   * in order: {run_id}, then repeated
+   *  include_destructive, step_delay_ms, await_response_ms, notify_characteristic?, write_with_response?}
+   * -> one subscription that delivers, in order: {run_id}, then repeated
    * {index, total, opcode, sent_hex, response_hex, verdict, status, elapsed_ms, canary}, then a
    * final {done: true, accepted: [...], unknown: [...], no_response: [...], aborted_reason|null}.
    * Resolves to an unsubscribe function once the subscription is live.
    */
-  startSweep({ address, characteristic, codecId, start, end, argumentHex, includeDestructive, stepDelayMs, awaitResponseMs }, onMessage) {
-    return this._subscribe(
-      {
-        type: 'blueshark/sweep/start',
-        address,
-        characteristic,
-        codec_id: codecId,
-        start,
-        end,
-        argument_hex: argumentHex,
-        include_destructive: includeDestructive,
-        step_delay_ms: stepDelayMs,
-        await_response_ms: awaitResponseMs,
-      },
-      onMessage,
-    );
+  startSweep({ address, characteristic, codecId, start, end, argumentHex, includeDestructive, stepDelayMs, awaitResponseMs, notifyCharacteristic, writeWithResponse }, onMessage) {
+    const msg = {
+      type: 'blueshark/sweep/start',
+      address,
+      characteristic,
+      codec_id: codecId,
+      start,
+      end,
+      argument_hex: argumentHex,
+      include_destructive: includeDestructive,
+      step_delay_ms: stepDelayMs,
+      await_response_ms: awaitResponseMs,
+    };
+    if (notifyCharacteristic !== undefined) {
+      msg.notify_characteristic = notifyCharacteristic;
+    }
+    if (writeWithResponse !== undefined) {
+      msg.write_with_response = writeWithResponse;
+    }
+    return this._subscribe(msg, onMessage);
   }
 
   /** blueshark/sweep/stop {run_id} -> {...} (ack; fields not documented, treated as opaque). */

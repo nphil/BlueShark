@@ -34,7 +34,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 #: No single connect / subscribe / write step may hang longer than this (startup contract S4);
 #: bleak and bleak-retry-connector have no overall bound of their own on a stuck proxy link.
@@ -101,6 +102,14 @@ class RawResponse:
 
     sent: bytes
     response: bytes | None
+    elapsed_ms: int
+
+
+@dataclass(frozen=True)
+class RawRead:
+    """One GATT characteristic read."""
+
+    value: bytes
     elapsed_ms: int
 
 
@@ -229,12 +238,12 @@ class BleTransport:
         self._notify.clear()
         self._set_connected(True)
 
-    async def _bounded(self, step: str, awaitable: Awaitable[None]) -> None:
+    async def _bounded(self, step: str, awaitable: Awaitable[_T]) -> _T:
         """Run one GATT step on the open link; if it hangs, drop the link so the next try starts clean."""
 
         try:
             async with _aio.timeout(STEP_TIMEOUT_S):
-                await awaitable
+                return await awaitable
         except TimeoutError:
             try:
                 async with _aio.timeout(STEP_TIMEOUT_S):
@@ -338,6 +347,10 @@ class BleTransport:
     async def _ensure_notify(self, characteristic: str) -> None:
         if characteristic in self._notify:
             return
+        self._require_client()
+        char = self._client.services.get_characteristic(characteristic)
+        if char is None:
+            raise UnsupportedOperationError(f"characteristic {characteristic} is not exposed by this device")
         state = self._notify_state(characteristic)
 
         def _handler(_sender: object, data: bytearray) -> None:
@@ -350,45 +363,69 @@ class BleTransport:
             for listener in list(state.listeners):
                 listener(time.monotonic(), payload)
 
-        self._require_client()
-        await self._bounded(
-            "subscribing",
-            self._client.start_notify(characteristic, _handler, timeout=NOTIFY_BACKEND_TIMEOUT_S),
-        )
+        try:
+            await self._bounded(
+                "subscribing",
+                self._client.start_notify(characteristic, _handler, timeout=NOTIFY_BACKEND_TIMEOUT_S),
+            )
+        except Exception as err:
+            self._notify.pop(characteristic, None)
+            if isinstance(err, BleakError) and "notify" in str(err).lower():
+                raise UnsupportedOperationError(str(err)) from err
+            raise
 
-    def _write_kwargs(self, characteristic: str) -> bool:
+    def _write_kwargs(self, characteristic: str, write_with_response: bool | None = None) -> bool:
         """Return whether to request a confirmed write (True) or write-without-response."""
 
         self._require_client()
         char = self._client.services.get_characteristic(characteristic)
         if char is None:
             raise UnsupportedOperationError(f"characteristic {characteristic} is not exposed by this device")
+        if write_with_response is not None:
+            return bool(write_with_response)
         properties = {str(prop).lower() for prop in char.properties}
         return "write-without-response" not in properties
 
     # ------------------------------------------------------------------ public operations
 
-    async def request(self, characteristic: str, payload: bytes, await_response_ms: int) -> RawResponse:
-        """Write `payload` to `characteristic`, then wait for its next notification."""
+    async def request(
+        self,
+        characteristic: str,
+        payload: bytes,
+        await_response_ms: int,
+        *,
+        notify_characteristic: str | None = None,
+        write_with_response: bool | None = None,
+    ) -> RawResponse:
+        """Write `payload` to `characteristic`, then optionally wait for its next notification."""
 
         await self._acquire(f"send {characteristic}")
         try:
             await self._ensure_connected()
-            await self._ensure_notify(characteristic)
-            state = self._notify_state(characteristic)
+            self._require_client()
+            response_flag = self._write_kwargs(characteristic, write_with_response)
             import asyncio as _asyncio
 
+            start = time.monotonic()
+            if await_response_ms <= 0:
+                await self._bounded(
+                    "writing",
+                    self._client.write_gatt_char(characteristic, payload, response=response_flag),
+                )
+                elapsed_ms = int((time.monotonic() - start) * 1000)
+                return RawResponse(sent=payload, response=None, elapsed_ms=elapsed_ms)
+
+            reply_char = notify_characteristic or characteristic
+            await self._ensure_notify(reply_char)
+            state = self._notify_state(reply_char)
             loop = _asyncio.get_running_loop()
             future: asyncio.Future[bytes] = loop.create_future()
             state.pending = future
-            start = time.monotonic()
             try:
                 self._require_client()
                 await self._bounded(
                     "writing",
-                    self._client.write_gatt_char(
-                        characteristic, payload, response=self._write_kwargs(characteristic)
-                    ),
+                    self._client.write_gatt_char(characteristic, payload, response=response_flag),
                 )
                 try:
                     response = await _asyncio.wait_for(future, timeout=await_response_ms / 1000)
@@ -401,6 +438,28 @@ class BleTransport:
                     state.pending = None
             elapsed_ms = int((time.monotonic() - start) * 1000)
             return RawResponse(sent=payload, response=response, elapsed_ms=elapsed_ms)
+        finally:
+            self._release()
+
+    async def read(self, characteristic: str) -> RawRead:
+        """Read a single GATT characteristic value."""
+
+        await self._acquire(f"read {characteristic}")
+        try:
+            await self._ensure_connected()
+            self._require_client()
+            char = self._client.services.get_characteristic(characteristic)
+            if char is None:
+                raise UnsupportedOperationError(f"characteristic {characteristic} is not exposed by this device")
+            properties = {str(prop).lower() for prop in (char.properties or ())}
+            if properties and "read" not in properties:
+                raise UnsupportedOperationError(
+                    f"characteristic {characteristic} does not support reading (properties: {sorted(properties)})"
+                )
+            start = time.monotonic()
+            data = await self._bounded("reading", self._client.read_gatt_char(characteristic))
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            return RawRead(value=bytes(data), elapsed_ms=elapsed_ms)
         finally:
             self._release()
 

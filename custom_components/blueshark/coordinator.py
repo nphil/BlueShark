@@ -29,6 +29,7 @@ from .const import (
     CONF_CHARACTERISTIC,
     CONF_COMMAND_MAP,
     CONF_FAMILY_ID,
+    CONF_NOTIFY_CHARACTERISTIC,
     CONF_OPCODE_LOG,
     DATA_TRANSPORTS,
     DEFAULT_AWAIT_RESPONSE_MS,
@@ -382,7 +383,13 @@ class BlueSharkDevice:
         if not target:
             raise CommandMapError(f"{self.address} has no characteristic configured to send on")
         wire = self.codec.encode(payload)
-        raw: RawResponse = await self.transport.request(target, wire, DEFAULT_AWAIT_RESPONSE_MS)
+        notify_target = self.entry.data.get(CONF_NOTIFY_CHARACTERISTIC)
+        if notify_target and notify_target != target:
+            raw: RawResponse = await self.transport.request(
+                target, wire, DEFAULT_AWAIT_RESPONSE_MS, notify_characteristic=notify_target
+            )
+        else:
+            raw = await self.transport.request(target, wire, DEFAULT_AWAIT_RESPONSE_MS)
         verdict, status = _verdict(self.codec, raw.response)
         response = LastResponse(
             key=key,

@@ -1,7 +1,7 @@
 {
   "domain": "blueshark",
   "name": "BlueShark Integration",
-  "version": "0.9.7",
+  "version": "0.9.8",
   "documentation": "https://github.com/nphil/BlueShark",
   "issue_tracker": "https://github.com/nphil/BlueShark/issues",
   "categories": ["hubs_protocols.wireless_protocols"],

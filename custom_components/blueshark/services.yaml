@@ -24,6 +24,23 @@ send_raw:
       required: false
       selector:
         text:
+    notify_characteristic:
+      name: Notify characteristic
+      description: >-
+        Override the characteristic UUID to listen for a reply on when Response
+        wait is above 0 ms. Defaults to the write characteristic (or the device's
+        configured notify characteristic).
+      required: false
+      selector:
+        text:
+    write_with_response:
+      name: Write with response
+      description: >-
+        Force GATT write-with-response (true) or write-without-response (false).
+        Omit to follow the characteristic's own properties.
+      required: false
+      selector:
+        boolean:
     codec_id:
       name: Codec
       description: Override the framing codec. Defaults to the device's configured codec.
@@ -84,6 +101,23 @@ probe_opcode:
       required: false
       selector:
         text:
+    notify_characteristic:
+      name: Notify characteristic
+      description: >-
+        Override the characteristic UUID to listen for a reply on when Response
+        wait is above 0 ms. Defaults to the write characteristic (or the device's
+        configured notify characteristic).
+      required: false
+      selector:
+        text:
+    write_with_response:
+      name: Write with response
+      description: >-
+        Force GATT write-with-response (true) or write-without-response (false).
+        Omit to follow the characteristic's own properties.
+      required: false
+      selector:
+        boolean:
     codec_id:
       name: Codec
       description: Override the framing codec. Defaults to the device's configured codec.
@@ -149,6 +183,22 @@ probe_sweep:
       required: false
       selector:
         text:
+    notify_characteristic:
+      name: Notify characteristic
+      description: >-
+        Override the characteristic UUID to listen for replies on when Response
+        wait per step is above 0 ms.
+      required: false
+      selector:
+        text:
+    write_with_response:
+      name: Write with response
+      description: >-
+        Force GATT write-with-response (true) or write-without-response (false).
+        Omit to follow the characteristic's own properties.
+      required: false
+      selector:
+        boolean:
     codec_id:
       name: Codec
       required: false
@@ -203,3 +253,18 @@ listen:
           min: 0.5
           max: 300
           unit_of_measurement: s
+
+read_characteristic:
+  name: Read characteristic
+  description: >-
+    Read a single GATT characteristic value (hex and printable UTF-8).
+  target:
+    device:
+      integration: blueshark
+  fields:
+    characteristic:
+      name: Characteristic
+      description: Characteristic UUID to read.
+      required: true
+      selector:
+        text:
